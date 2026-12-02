@@ -48,7 +48,7 @@ theorem theta_eq_weighted_slope (x y : Ω → ℝ) (w : Ω → W) (β g : W → 
       E P (fun ω => β (w ω) * resid P x w ω ^ 2) +
         E P (fun ω => (fun a => β a * cmean P x w a + g a) (w ω) * resid P x w ω) := by
     rw [← E_add]; congr 1; funext ω; simp only [resid, condExp]; ring
-  rw [h, E_mul_resid, add_zero, condVar, E_mul_condExp]
+  rw [h, E_mul_resid P (fun a => β a * cmean P x w a + g a), add_zero, condVar, E_mul_condExp]
 
 /-- `θ` is the `Var(x|w)`-weighted average of the slope:
 `θ = E[β(w)·Var(x|w)] / E[Var(x|w)]` (the formula of DESIGN.md §1). -/

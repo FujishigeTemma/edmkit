@@ -28,6 +28,10 @@ lemma outcome_eq_of_no_overlap (f : ℝ → W → ℝ) (m : W → ℝ) (c : ℝ)
   intro ω hω
   simp [outcome₁, outcome₂, hno ω hω]
 
+lemma slope_shift (m : W → ℝ) (c : ℝ) (a : W) (x₀ : ℝ) :
+    HasDerivAt (fun ξ => c * (ξ - m a)) c x₀ := by
+  simpa using ((hasDerivAt_id' x₀).sub_const (m a)).const_mul c
+
 /-- **Non-identifiability (DESIGN.md §4.4).** If `x = m(w)` on the support, then
 (1) for every test function `φ`, `E[φ(x, w, y₁)] = E[φ(x, w, y₂)]`;
 (2) every event of `(x, w, y)` has the same probability under both models;
@@ -50,14 +54,13 @@ theorem nonidentifiable_of_no_overlap (f : ℝ → W → ℝ) (m : W → ℝ) (c
     rcases (P.nonneg ω).lt_or_eq with hp | hp
     · rw [hy ω hp]
     · rw [← hp]; simp
-  · simpa using hf.add (((hasDerivAt_id x₀).sub_const (m a)).const_mul c)
+  · exact hf.fun_add (slope_shift m c a x₀)
 
 /-- The same with `deriv`: wherever `f(·, a)` is differentiable, the slopes differ by `c`. -/
 theorem deriv_outcome₂ (f : ℝ → W → ℝ) (m : W → ℝ) (c : ℝ) (a : W) (x₀ : ℝ)
     (hf : DifferentiableAt ℝ (fun ξ => f ξ a) x₀) :
     deriv (fun ξ => f ξ a + c * (ξ - m a)) x₀ = deriv (fun ξ => f ξ a) x₀ + c :=
-  (hf.hasDerivAt.add (((hasDerivAt_id x₀).sub_const (m a)).const_mul c)).deriv.trans
-    (by simp)
+  (hf.hasDerivAt.fun_add (slope_shift m c a x₀)).deriv
 
 /-- Consequently the average responses `R = E[∂ₓ f(x, w)]` of the two models
 differ by exactly `c`, although the observed laws agree. -/

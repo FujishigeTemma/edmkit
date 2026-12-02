@@ -29,6 +29,7 @@ theorem periodic_recoverable {P : ℤ} {E : ℕ} (x y : ℤ → ℝ) (hx : Funct
   classical
   refine ⟨fun v => if h : ∃ s, delay E y s = v then x h.choose else 0, fun t => ?_⟩
   have h : ∃ s, delay E y s = delay E y t := ⟨t, rfl⟩
+  dsimp only
   rw [dif_pos h]
   obtain ⟨k, hk⟩ := (hinj _ _ h.choose_spec).dvd
   have ht : t = h.choose + k * P := by linear_combination hk
