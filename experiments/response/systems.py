@@ -217,16 +217,20 @@ def rossler(eps_c: float, sd: float, name="rossler", dt=0.02, every=25):
     return System(name, 6, 0, 3, step, lambda r: np.array([1.0, 1.0, 0.0, -1.0, 0.5, 0.0]), (every, 2), {"xy": int(eps_c != 0), "yx": 0}, burn=200)
 
 
-def henon_gs(sd: float, c: float = 1.0, lam: float = 0.3, name="henon_gs"):
-    """Henon map driver X -> strongly contracting response y_{t+1} = lam*y_t + c*tanh(x_t) (+ dynamic noise sd on both).
+def henon_gs(sd: float, c: float = 1.0, lam: float = 0.3, sd_x: float | None = None, name="henon_gs"):
+    """Henon map driver X -> strongly contracting response y_{t+1} = lam*y_t + c*tanh(x_t) (+ dynamic noise sd on y, sd_x on x).
+
+    Driver noise above ~0.005 makes the Henon orbit escape to infinity in a large fraction of runs.
 
     |dy_{t+1}/dy_t| = lam < 1 everywhere, so the response is in generalized synchrony with the driver
     (y_t = sum_k lam^k c tanh(x_{t-1-k}) + noise terms): y is a function of the driver's past.
     """
 
+    sdx = sd if sd_x is None else sd_x
+
     def step(S, t, e):
         hx, hy, y = S[:, 0], S[:, 1], S[:, 2]
-        xn = 1 - 1.4 * hx**2 + hy + sd * e[:, 0]
+        xn = 1 - 1.4 * hx**2 + hy + sdx * e[:, 0]
         hyn = 0.3 * hx
         yn = lam * y + c * np.tanh(hx) + sd * e[:, 1]
         return np.stack([xn, hyn, yn], 1)
@@ -271,7 +275,7 @@ def configs(N: int = 1000):
     C.append(("rossler_uni_weak_obs0.2", rossler(0.07, 0.5), 0.2, False, N))
     # generalized synchrony: Henon driver -> contracting response (deterministic and with small dynamic noise)
     C.append(("henon_gs_sd0.0", henon_gs(0.0), 0.0, False, N))
-    C.append(("henon_gs_sd0.01", henon_gs(0.01), 0.0, False, N))
+    C.append(("henon_gs_sdx0.005_sdy0.01", henon_gs(0.01, sd_x=0.005), 0.0, False, N))
     # Granger-style observation-noise trap: Y -> X only (roles of logistic_uni swapped), obs noise 0.3 on both
     C.append(("logistic_rev_sd0.01_obs0.3", logistic(0.1, 0.0, 0.01), 0.3, False, N))
     C.append(("logistic_rev_sd0.0_obs0.3", logistic(0.1, 0.0, 0.0), 0.3, False, N))
