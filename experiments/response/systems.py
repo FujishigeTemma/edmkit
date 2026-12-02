@@ -59,6 +59,56 @@ def true_response(sys: System, S: np.ndarray, eps: np.ndarray, tt: np.ndarray, H
     return out
 
 
+def true_derivatives(sys: System, S: np.ndarray, eps: np.ndarray, tt: np.ndarray, H: int, ts: np.ndarray | None = None, rel_delta: float = 1e-5):
+    """Per-point raw-unit derivatives for every t in `ts` (default: all t with t + H < T), both directions.
+
+    ``out["xy"][i, h-1] = d y_{t+h} / d x_t`` at ``t = ts[i]`` (latent state, central difference, common
+    random numbers: the perturbed +/- copies reuse the realized ``eps[t..t+h-1]``); ``out["yx"]`` likewise
+    for ``d x_{t+h} / d y_t``. All points are perturbed in one batch. Multiply by
+    ``sd_obs(cause) / sd_obs(effect)`` to get the standardized units of the estimator.
+    """
+    T = len(S)
+    ts = np.arange(T - H) if ts is None else np.asarray(ts)
+    m = len(ts)
+    out = {"ts": ts}
+    for direction, ia, ib in (("xy", sys.ix, sys.iy), ("yx", sys.iy, sys.ix)):
+        delta = max(np.std(S[:, ia]), 1e-12) * rel_delta
+        P = np.concatenate([S[ts], S[ts]])
+        P[:m, ia] += delta
+        P[m:, ia] -= delta
+        D = np.empty((m, H))
+        for h in range(H):
+            e = np.concatenate([eps[ts + h], eps[ts + h]])
+            P = sys.step(P, np.concatenate([tt[ts + h], tt[ts + h]]), e)
+            D[:, h] = (P[:m, ib] - P[m:, ib]) / (2 * delta)
+        out[direction] = D
+    return out
+
+
+def gs_check(sys: System, resp_idx: list[int], T: int, rng: np.random.Generator, n_copies: int = 8, spread: float = 0.2):
+    """Generalized-synchrony test for a unidirectionally driven subsystem.
+
+    Run ``n_copies`` copies that share the driver trajectory and the noise draws (common random numbers) but
+    start the response components ``resp_idx`` from different initial conditions; GS (or stochastic
+    synchronization when sd > 0) holds if the copies collapse onto one trajectory. Returns the max pairwise
+    spread of the response components at the end and its time course (log10), plus the conditional Lyapunov
+    exponent estimated from the spread decay rate over the first half.
+    """
+    eps = rng.standard_normal((T + sys.burn, *sys.eps_shape))
+    S0 = sys.init(rng)
+    S = np.repeat(S0[None], n_copies, 0)
+    S[:, resp_idx] = S[:, resp_idx] + spread * rng.uniform(-1, 1, (n_copies, len(resp_idx))) * np.maximum(np.abs(S0[resp_idx]), 1.0)
+    spreads = []
+    for t in range(T + sys.burn):
+        S = sys.step(S, np.full(n_copies, t), np.repeat(eps[t][None], n_copies, 0))
+        spreads.append(float(np.max(np.ptp(S[:, resp_idx], axis=0))))
+    spreads = np.maximum(np.array(spreads), 1e-300)
+    ls = np.log(spreads)
+    half = max(len(ls) // 4, 2)
+    lyap = float((ls[half] - ls[0]) / half)
+    return dict(final_spread=float(spreads[-1]), log10_spread_at=[float(np.log10(spreads[k])) for k in (0, 10, 50, 100, 300, len(spreads) - 1) if k < len(spreads)], lyap_est=lyap)
+
+
 # ---------------------------------------------------------------- systems
 
 
@@ -167,8 +217,25 @@ def rossler(eps_c: float, sd: float, name="rossler", dt=0.02, every=25):
     return System(name, 6, 0, 3, step, lambda r: np.array([1.0, 1.0, 0.0, -1.0, 0.5, 0.0]), (every, 2), {"xy": int(eps_c != 0), "yx": 0}, burn=200)
 
 
+def henon_gs(sd: float, c: float = 1.0, lam: float = 0.3, name="henon_gs"):
+    """Henon map driver X -> strongly contracting response y_{t+1} = lam*y_t + c*tanh(x_t) (+ dynamic noise sd on both).
+
+    |dy_{t+1}/dy_t| = lam < 1 everywhere, so the response is in generalized synchrony with the driver
+    (y_t = sum_k lam^k c tanh(x_{t-1-k}) + noise terms): y is a function of the driver's past.
+    """
+
+    def step(S, t, e):
+        hx, hy, y = S[:, 0], S[:, 1], S[:, 2]
+        xn = 1 - 1.4 * hx**2 + hy + sd * e[:, 0]
+        hyn = 0.3 * hx
+        yn = lam * y + c * np.tanh(hx) + sd * e[:, 1]
+        return np.stack([xn, hyn, yn], 1)
+
+    return System(name, 3, 0, 2, step, lambda r: np.array([r.uniform(-0.1, 0.1), 0.0, 0.0]), (2,), {"xy": int(c != 0), "yx": 0})
+
+
 def configs(N: int = 1000):
-    """(label, system, obs_noise_fraction, use_u, N, notes)."""
+    """(label, system, obs_noise_fraction, use_u, N); obs noise sd = fraction * sd of the latent series."""
     C = []
     # coupled logistic maps (deterministic CCM showcase) and their stochastic versions
     for sd in (0.0, 0.01, 0.03):
@@ -202,4 +269,10 @@ def configs(N: int = 1000):
     C.append(("rossler_uni_strong", rossler(0.3, 0.5), 0.0, False, N))
     C.append(("rossler_none", rossler(0.0, 0.5), 0.0, False, N))
     C.append(("rossler_uni_weak_obs0.2", rossler(0.07, 0.5), 0.2, False, N))
+    # generalized synchrony: Henon driver -> contracting response (deterministic and with small dynamic noise)
+    C.append(("henon_gs_sd0.0", henon_gs(0.0), 0.0, False, N))
+    C.append(("henon_gs_sd0.01", henon_gs(0.01), 0.0, False, N))
+    # Granger-style observation-noise trap: Y -> X only (roles of logistic_uni swapped), obs noise 0.3 on both
+    C.append(("logistic_rev_sd0.01_obs0.3", logistic(0.1, 0.0, 0.01), 0.3, False, N))
+    C.append(("logistic_rev_sd0.0_obs0.3", logistic(0.1, 0.0, 0.0), 0.3, False, N))
     return C
