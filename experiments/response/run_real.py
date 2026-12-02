@@ -430,6 +430,4 @@ if __name__ == "__main__":
     if cmd == "run":
         run()
     else:
-        import summarize_real
-
-        summarize_real.main()
+        summarize()
