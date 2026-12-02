@@ -54,17 +54,15 @@ def classes(label: str, sys_: System, obs: float) -> list[str]:
         c.append("hidden driver")
     if obs > 0:
         c.append("obs noise")
-    if label in GS_CONFIGS:
-        c.append("GS")
     if label.startswith("rossler"):
         c.append("continuous-time")
     return c
 
 
-# Configs whose driven subsystem is in generalized synchrony, from the two-copy test (``gs_table``):
-# all copies collapse in every seed and (for the clipped logistic map) the smooth conditional Lyapunov
-# exponent is negative. Re-derived and printed in the summary; this list only sets the property class.
-GS_CONFIGS = {"henon_gs_sd0.0", "henon_gs_sdx0.005_sdy0.01", "ricker_uni", "ricker_uni_obs0.3", "rossler_uni_strong"}
+def gs_configs(gs: list[dict]) -> set[str]:
+    """GS class from the two-copy test: copies collapse in >= 4/5 seeds and, for the clipped logistic map, the smooth
+    conditional Lyapunov exponent is negative (otherwise the collapse is an artifact of the clip)."""
+    return {g["config"] for g in gs if g["n_collapsed"] >= 4 and (g["smooth_cle"] is None or g["smooth_cle"] < 0)}
 
 
 def response_idx(label: str, sys_: System) -> list[int] | None:
@@ -394,7 +392,7 @@ def write_md(rows, errors, gs, runtime):
     for g in gs:
         w(
             f"| {g['config']} | {g['n_collapsed']}/{len(g['final_spread'])} | {', '.join(f'{v:.1e}' for v in g['final_spread'])} | "
-            f"{g['lyap_est']:.3f} | {_f(g['smooth_cle'])} | {'yes' if g['config'] in GS_CONFIGS else 'no'} |"
+            f"{g['lyap_est']:.3f} | {_f(g['smooth_cle'])} | {'yes' if g['config'] in gs_configs(gs) else 'no'} |"
         )
     w("")
     (RES / "toys_summary.md").write_text("\n".join(L) + "\n")
@@ -492,6 +490,9 @@ def cmd_summarize(args):
     gp = RES / "toys_gs.json"
     gs = json.loads(gp.read_text()) if gp.exists() else _jsonable(gs_table())
     tot = sum(sum(r["time"].values()) for r in rows) / 2
+    gsc = gs_configs(gs)
+    for r in rows:
+        r["classes"] = [c for c in r["classes"] if c != "GS"] + (["GS"] if r["config"] in gsc else [])
     runtime = f"Total compute (sum over jobs, per config-rep): {tot / 60:.1f} worker-min."
     write_csv(rows)
     write_md(rows, errors, gs, runtime)
