@@ -425,6 +425,375 @@ def run(procs: int = 4) -> None:
             print(f"[{i + 1}/{len(tasks)}] {recs[0]['dataset']} {recs[0]['pair']} b={recs[0].get('b')} seed={recs[0].get('seed')}", flush=True)
 
 
+# ----------------------------------------------------------------------------- summaries
+
+C_T1, C_T0, C_NA = "#257de0", "#f47230", "#8c8c8c"  # truth = 1 / 0 / None
+C_METHOD = {"response": "#257de0", "ccm": "#f47230", "ccm_season": "#00b894", "granger": "#d28e05"}
+COV_STYLE = {"none": "-", "season": "--", "season+trend": ":", "trend": "--", "season2h+trend": "-."}
+
+
+def load() -> list[dict]:
+    with open(JSONL) as f:
+        return [json.loads(ln) for ln in f if ln.strip()]
+
+
+def decisions(r: dict) -> dict:
+    c = r["ccm"]
+    ps = c.get("p_surr_season")
+    return dict(
+        response=r["response"]["p_bonf"] < ALPHA,
+        ccm=(c["p_surr"] < ALPHA) and (c["delta_rho"] > 0),
+        ccm_season=None if ps is None else bool((ps < ALPHA) and (c["delta_rho"] > 0)),
+        granger=r["granger"]["p"] < ALPHA,
+        **{f"response_L{L}": rL["p_bonf"] < ALPHA for L, rL in r["response"]["by_L"].items()},
+    )
+
+
+def flat(r: dict) -> dict:
+    rs, c, g = r["response"], r["ccm"], r["granger"]
+    row = {k: r.get(k) for k in ("kind", "dataset", "pair", "covariates", "direction", "cause", "effect", "truth", "b", "seed", "N")}
+    row.update(L_sel=rs["L"], kappa=rs["kappa"], p_bonf=rs["p_bonf"], smap_theta_v=rs["smap_theta_v"])
+    for h in range(H):
+        row[f"theta_h{h + 1}"] = rs["theta"][h]
+        row[f"se_h{h + 1}"] = rs["se"][h]
+        row[f"z_h{h + 1}"] = rs["z"][h]
+        row[f"plugin_h{h + 1}"] = rs["plugin"][h]
+    for L, rL in rs["by_L"].items():
+        row[f"kappa_L{L}"] = rL["kappa"]
+        row[f"p_bonf_L{L}"] = rL["p_bonf"]
+        for h in range(H):
+            row[f"z_L{L}_h{h + 1}"] = rL["z"][h]
+    if r["kind"] == "semi":
+        for h in range(H):
+            row[f"theta_true_h{h + 1}"] = r["truth_theta"]["sel"]["theta_true"][h]
+    row.update(
+        ccm_E=c["E"],
+        ccm_rho_Lmin=c["rho_Lmin"],
+        ccm_rho_Lmax=c["rho_Lmax"],
+        ccm_delta_rho=c["delta_rho"],
+        ccm_p_conv=c["p_conv"],
+        ccm_p_surr=c["p_surr"],
+        ccm_p_surr_season=c.get("p_surr_season"),
+        ccm_surr_q95=c["surr_q95"],
+        ccm_best_lag=c["best_lag"],
+        ccm_rho_lag0=c["lag_rho"][c["lags"].index(0)],
+        granger_L=g["L"],
+        granger_F=g["F"],
+        granger_p=g["p"],
+        granger_coef_sum=g["coef_sum"],
+    )
+    row.update({f"pos_{k}": v for k, v in decisions(r).items()})
+    return row
+
+
+def write_csv(rows: list[dict]) -> None:
+    import csv
+
+    keys = list(dict.fromkeys(k for r in rows for k in r))
+    with open(RES / "real.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=keys)
+        w.writeheader()
+        w.writerows(rows)
+
+
+def _f(v, d=2) -> str:
+    if v is None:
+        return "-"
+    if isinstance(v, bool):
+        return "+" if v else "."
+    if isinstance(v, (int, np.integer)):
+        return str(v)
+    return f"{v:.{d}f}" if abs(v) < 1e4 else f"{v:.2e}"
+
+
+def _pf(p) -> str:
+    return "-" if p is None else (f"{p:.3f}" if p >= 1e-3 else f"{p:.0e}")
+
+
+def confusion(recs: list[dict], method: str) -> dict:
+    out = dict(TP=0, TN=0, FP=0, FN=0, NA=0)
+    for r in recs:
+        pos = decisions(r)[method]
+        if r["truth"] is None or pos is None:
+            out["NA"] += 1
+            continue
+        key = ("TP" if pos else "FN") if r["truth"] == 1 else ("FP" if pos else "TN")
+        out[key] += 1
+    return out
+
+
+def _ccm_unique(recs: list[dict]) -> list[dict]:
+    """CCM is covariate-independent: count it once per (dataset, pair, direction, b, seed)."""
+    seen, out = set(), []
+    for r in recs:
+        k = (r["dataset"], r["pair"], r["direction"], r.get("b"), r.get("seed"))
+        if k not in seen:
+            seen.add(k)
+            out.append(r)
+    return out
+
+
+def md_real(real: list[dict]) -> list[str]:
+    L = []
+    L.append("## 1. Real pairs: raw outputs\n")
+    L.append(
+        "Columns: θ̂_h ± se and z_h for h = 1..3 at the selected L (smallest L whose OOF one-step MSE is within 1% of the best); "
+        "`p_B` = min_h two-sided p × 3 (Bonferroni); `z(L)` = min_h-p z for every L tried; κ = overlap; plug-in = mean S-Map slope (h=1..3). "
+        "CCM (covariate-free, identical across covariate rows): ρ at max library, Δρ = ρ_Lmax − ρ_Lmin, p_surr (Ebisuzaki, 49 surrogates, min 0.02), "
+        "p_seas (seasonal surrogate), best cross-map lag (negative = cause leads, Ye 2015). Granger: VAR F-test p with the same u. "
+        "Decision columns R/C/Cs/G: `+` positive by the declared rule, `.` negative.\n"
+    )
+    pairs = list(dict.fromkeys((r["dataset"], r["pair"]) for r in real))
+    for ds, pr in pairs:
+        rs = [r for r in real if r["dataset"] == ds and r["pair"] == pr]
+        r0 = rs[0]
+        L.append(f"### {ds}: {pr}  (N={r0['N']}, {r0['dates'][0]} .. {r0['dates'][1]})\n")
+        L.append(f"Transform: {r0['transform']}. CCM phase: {r0['ccm_phase']}.\n")
+        for d in ("xy", "yx"):
+            rd = [r for r in rs if r["direction"] == d]
+            L.append(f"- **{rd[0]['cause']} → {rd[0]['effect']}**: truth = {rd[0]['truth']} — {rd[0]['justification']}")
+        L.append("")
+        L.append(
+            "| dir | cov | truth | L | κ | θ̂_1±se | θ̂_2±se | θ̂_3±se | z_1,z_2,z_3 | p_B | z(L) by L | plug-in | ρ_Lmax | Δρ | p_surr | p_seas | lag | Granger p | R | C | Cs | G |"
+        )
+        L.append("|" + "---|" * 22)
+        for r in sorted(rs, key=lambda r: (r["direction"], r["covariates"])):
+            s, c, g = r["response"], r["ccm"], r["granger"]
+            dec = decisions(r)
+            zl = "; ".join(
+                f"L{Lk}:" + _f(rL["z"][int(np.argmax(np.abs(rL["z"])))], 1) + ("*" if rL["p_bonf"] < ALPHA else "") for Lk, rL in s["by_L"].items()
+            )
+            L.append(
+                f"| {r['cause']}→{r['effect']} | {r['covariates']} | {_f(r['truth'])} | {s['L']} | {_f(s['kappa'], 3)} | "
+                + " | ".join(f"{s['theta'][h]:+.3f}±{s['se'][h]:.3f}" for h in range(H))
+                + f" | {', '.join(_f(z, 1) for z in s['z'])} | {_pf(s['p_bonf'])} | {zl} | {', '.join(_f(p) for p in s['plugin'])} | "
+                f"{_f(c['rho_Lmax'])} | {_f(c['delta_rho'])} | {_pf(c['p_surr'])} | {_pf(c.get('p_surr_season'))} | {c['best_lag']} | {_pf(g['p'])} | "
+                f"{_f(dec['response'])} | {_f(dec['ccm'])} | {_f(dec['ccm_season'])} | {_f(dec['granger'])} |"
+            )
+        L.append("")
+    return L
+
+
+def md_confusion(real: list[dict]) -> list[str]:
+    L = ["## 2. Confusion tables on labelled real directions (truth ∈ {0,1}; None excluded and counted as NA)\n"]
+    L.append(
+        "Rules (DESIGN.md §3): response p_B < 0.05; CCM p_surr < 0.05 and Δρ > 0; CCM-season p_seas < 0.05 and Δρ > 0 "
+        "(NA where no season exists); Granger p < 0.05. "
+        "Response and Granger depend on the covariate option; CCM does not and is counted once per pair-direction.\n"
+    )
+    L.append("| method | covariates | n | TP | FN | TN | FP | NA |")
+    L.append("|---|---|---|---|---|---|---|---|")
+    covs = list(dict.fromkeys(r["covariates"] for r in real))
+    for m in ("response", "granger"):
+        for cov in covs:
+            sub = [r for r in real if r["covariates"] == cov]
+            c = confusion(sub, m)
+            L.append(f"| {m} | {cov} | {len(sub)} | {c['TP']} | {c['FN']} | {c['TN']} | {c['FP']} | {c['NA']} |")
+    for m in ("ccm", "ccm_season"):
+        sub = _ccm_unique(real)
+        c = confusion(sub, m)
+        L.append(f"| {m} | (cov-free) | {len(sub)} | {c['TP']} | {c['FN']} | {c['TN']} | {c['FP']} | {c['NA']} |")
+    L.append("")
+    L.append("Response by fixed L (no L selection), per covariate option:\n")
+    L.append("| L | covariates | TP | FN | TN | FP |")
+    L.append("|---|---|---|---|---|---|")
+    for Lk in ("1", "2", "3"):
+        for cov in covs:
+            sub = [r for r in real if r["covariates"] == cov and Lk in r["response"]["by_L"]]
+            if not sub:
+                continue
+            c = confusion(sub, f"response_L{Lk}")
+            L.append(f"| {Lk} | {cov} | {c['TP']} | {c['FN']} | {c['TN']} | {c['FP']} |")
+    L.append("")
+    L.append("### Errors on labelled directions (every method, every covariate option)\n")
+    L.append("| method | dataset | direction | truth | covariates where wrong |")
+    L.append("|---|---|---|---|---|")
+    for m in ("response", "granger", "ccm", "ccm_season"):
+        groups: dict = {}
+        for r in real:
+            pos = decisions(r)[m]
+            if r["truth"] is None or pos is None or bool(pos) == bool(r["truth"]):
+                continue
+            k = (r["dataset"], f"{r['cause']}→{r['effect']}", r["truth"])
+            groups.setdefault(k, []).append(r["covariates"] if m in ("response", "granger") else "(cov-free)")
+        for (ds, dr, tr), cv in groups.items():
+            L.append(f"| {m} | {ds} | {dr} | {tr} | {', '.join(dict.fromkeys(cv))} |")
+    L.append("")
+    return L
+
+
+def md_semi(semi: list[dict]) -> list[str]:
+    L = ["## 3. Semi-synthetic controls on real drivers\n"]
+    L.append(
+        f"y_(t+1) = {SEMI_PHI} y_t + b·tanh(xs_t) + s_t + η_t, xs = standardized real driver, s_t = {SEMI_SEASON} × (annual harmonic fit of xs) "
+        f"(in phase with x's season, so b = 0 is a pure seasonality trap), η = {SEMI_NOISE}·t₄/√2 (heavy-tailed, sd {SEMI_NOISE}). "
+        f"First {SEMI_BURN} steps dropped. Drivers: CAMELS 01022500 daymet tmax 2000-2003 and Melbourne daily min temp 1981-1984 (N = 1431 after burn). "
+        f"{len(SEMI_SEEDS)} seeds per b. truth(x→y) = 1 iff b ≠ 0; truth(y→x) = 0. "
+        "θ_true(h) = b·0.6^(h−1)·Σ v̂²_t sech²(xs_t)/Σ v̂²_t in response units (sd(x)/sd(y)) using the estimator's own out-of-fold v̂²; "
+        "this is the *interventional* (x_t only) value — the observational estimand at h > 1 additionally contains the x_t → x_(t+1) path "
+        "(tmax is strongly autocorrelated), so only h = 1 is an exact target.\n"
+    )
+    L.append("### 3a. Detection rate (fraction of seeds positive) — x→y is power for b>0 / FPR for b=0; y→x is always FPR\n")
+    L.append("| driver | dir | covariates | b | response | granger | ccm | ccm_season | mean z_1 | mean θ̂_1 | mean θ_true_1 | 95% CI covers θ_true_1 | mean κ | L_sel counts |")
+    L.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    drivers = list(dict.fromkeys(r["dataset"] for r in semi))
+    covs = list(dict.fromkeys(r["covariates"] for r in semi))
+    for ds in drivers:
+        for d in ("xy", "yx"):
+            for cov in covs:
+                for b in SEMI_B:
+                    sub = [r for r in semi if r["dataset"] == ds and r["direction"] == d and r["covariates"] == cov and r["b"] == b]
+                    if not sub:
+                        continue
+                    rate = {m: np.mean([decisions(r)[m] for r in sub]) for m in ("response", "granger", "ccm", "ccm_season")}
+                    th = np.array([r["response"]["theta"][0] for r in sub])
+                    se = np.array([r["response"]["se"][0] for r in sub])
+                    tt = np.array([r["truth_theta"]["sel"]["theta_true"][0] for r in sub])
+                    cover = np.mean(np.abs(th - tt) <= 1.96 * se)
+                    Ls = dict(sorted({Lk: sum(r["response"]["L"] == Lk for r in sub) for Lk in (1, 2, 3)}.items()))
+                    L.append(
+                        f"| {ds} | {sub[0]['cause']}→{sub[0]['effect']} | {cov} | {b} | {rate['response']:.1f} | {rate['granger']:.1f} | {rate['ccm']:.1f} | "
+                        f"{rate['ccm_season']:.1f} | {np.mean([r['response']['z'][0] for r in sub]):+.2f} | {th.mean():+.4f} | {tt.mean():+.4f} | {cover:.1f} | "
+                        f"{np.mean([r['response']['kappa'] for r in sub]):.3f} | {Ls} |"
+                    )
+    L.append("")
+    L.append("### 3b. Pooled confusion (both drivers, all b, all seeds)\n")
+    L.append("| method | covariates | TP | FN | TN | FP |")
+    L.append("|---|---|---|---|---|---|")
+    for m in ("response", "granger"):
+        for cov in covs:
+            c = confusion([r for r in semi if r["covariates"] == cov], m)
+            L.append(f"| {m} | {cov} | {c['TP']} | {c['FN']} | {c['TN']} | {c['FP']} |")
+    for m in ("ccm", "ccm_season"):
+        c = confusion(_ccm_unique(semi), m)
+        L.append(f"| {m} | (cov-free) | {c['TP']} | {c['FN']} | {c['TN']} | {c['FP']} |")
+    L.append("")
+    return L
+
+
+def fig_z(real: list[dict]) -> None:
+    import matplotlib.pyplot as plt
+
+    rows = sorted(real, key=lambda r: (r["dataset"], r["pair"], r["direction"], r["covariates"]))
+    n = len(rows)
+    fig, ax = plt.subplots(figsize=(9, 0.2 * n + 1.5))
+    ax.axvspan(-1.96, 1.96, color="#e6e6e6", zorder=0)
+    zb = stats.norm.isf(ALPHA / (2 * H))
+    for v in (-zb, zb):
+        ax.axvline(v, color="#999999", lw=0.8, ls=":")
+    col = {1: C_T1, 0: C_T0, None: C_NA}
+    marks = ["o", "s", "^"]
+    clip = 15
+    for i, r in enumerate(rows):
+        for h, z in enumerate(r["response"]["z"]):
+            ax.scatter(np.clip(z, -clip, clip), i, color=col[r["truth"]], marker=marks[h], s=22, edgecolor="white", linewidth=0.5, zorder=3)
+    ax.set_yticks(range(n))
+    ax.set_yticklabels([f"{r['dataset'][:22]} {r['cause'][:14]}→{r['effect'][:14]} [{r['covariates']}]" for r in rows], fontsize=6)
+    ax.invert_yaxis()
+    ax.set_xlim(-clip - 0.5, clip + 0.5)
+    ax.set_xlabel(f"z_h of response estimator (selected L); grey band ±1.96, dotted ±{zb:.2f} (Bonferroni ×3); clipped at ±{clip}")
+    from matplotlib.lines import Line2D
+
+    h1 = [Line2D([], [], marker="o", ls="", color=c, label=lab) for c, lab in ((C_T1, "truth 1"), (C_T0, "truth 0"), (C_NA, "truth unknown"))]
+    h2 = [Line2D([], [], marker=m, ls="", color="#555555", label=f"h={k + 1}") for k, m in enumerate(marks)]
+    ax.legend(handles=h1 + h2, loc="lower right", fontsize=7, frameon=False)
+    ax.set_title("Response z by pair / direction / covariate option", fontsize=10)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(FIGS / "real_z_by_pair.png", dpi=150)
+    plt.close(fig)
+
+
+def fig_power(semi: list[dict]) -> None:
+    import matplotlib.pyplot as plt
+
+    drivers = list(dict.fromkeys(r["dataset"] for r in semi))
+    covs = list(dict.fromkeys(r["covariates"] for r in semi))
+    fig, axes = plt.subplots(len(drivers), 2, figsize=(10, 3.6 * len(drivers)), squeeze=False, sharey=True)
+    for i, ds in enumerate(drivers):
+        for j, d in enumerate(("xy", "yx")):
+            ax = axes[i, j]
+            sub = [r for r in semi if r["dataset"] == ds and r["direction"] == d]
+            for m in ("response", "granger"):
+                for cov in covs:
+                    rate = [np.mean([decisions(r)[m] for r in sub if r["b"] == b and r["covariates"] == cov]) for b in SEMI_B]
+                    ax.plot(SEMI_B, rate, COV_STYLE[cov], marker="o", ms=4, lw=2, color=C_METHOD[m], label=f"{m} [{cov}]")
+            u = _ccm_unique(sub)
+            for m in ("ccm", "ccm_season"):
+                rate = [np.mean([decisions(r)[m] for r in u if r["b"] == b]) for b in SEMI_B]
+                ax.plot(SEMI_B, rate, "-", marker="s", ms=4, lw=2, color=C_METHOD[m], label=m)
+            ax.axhline(ALPHA, color="#999999", lw=0.8, ls=":")
+            ax.set_title(f"{ds}: {'x→y (power; b=0 is FPR)' if d == 'xy' else 'y→x (truth 0: FPR)'}", fontsize=9)
+            ax.set_xlabel("b")
+            ax.set_ylim(-0.03, 1.03)
+            for s in ("top", "right"):
+                ax.spines[s].set_visible(False)
+        axes[i, 0].set_ylabel("detection rate over seeds")
+    axes[0, 1].legend(fontsize=6.5, frameon=False, loc="center right")
+    fig.tight_layout()
+    fig.savefig(FIGS / "real_semisynth_power.png", dpi=150)
+    plt.close(fig)
+
+
+def fig_ccm(real: list[dict]) -> None:
+    import matplotlib.pyplot as plt
+
+    u = [r for r in _ccm_unique(real) if r["truth"] is not None]
+    k = len(u)
+    nc = 4
+    nr = int(np.ceil(k / nc))
+    fig, axes = plt.subplots(nr, nc, figsize=(12, 2.6 * nr), squeeze=False)
+    for a, r in zip(axes.flat, u, strict=False):
+        c = r["ccm"]
+        col = C_T1 if r["truth"] == 1 else C_T0
+        a.plot(c["lib_sizes"], c["rho_curve"], "-o", ms=3, lw=2, color=col)
+        a.axhline(c["surr_q95"], color="#555555", lw=1, ls="--", label="Ebisuzaki q95")
+        if "surr_season_q95" in c:
+            a.axhline(c["surr_season_q95"], color="#00b894", lw=1, ls=":", label="seasonal q95")
+        a.set_title(f"{r['dataset'][:20]}\n{r['cause'][:18]}→{r['effect'][:18]} (truth {r['truth']})", fontsize=7)
+        a.tick_params(labelsize=6)
+        for s in ("top", "right"):
+            a.spines[s].set_visible(False)
+    for a in list(axes.flat)[k:]:
+        a.axis("off")
+    axes[0, 0].legend(fontsize=6, frameon=False)
+    fig.supxlabel("library size", fontsize=8)
+    fig.supylabel("cross-map ρ", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(FIGS / "real_ccm_rho.png", dpi=150)
+    plt.close(fig)
+
+
+DIAGNOSIS_FILE = RES / "real_diagnosis.md"
+
+
+def summarize() -> None:
+    recs = load()
+    FIGS.mkdir(parents=True, exist_ok=True)
+    write_csv([flat(r) for r in recs])
+    real = [r for r in recs if r["kind"] == "real"]
+    semi = [r for r in recs if r["kind"] == "semi"]
+    L = ["# Real-data arm: response estimator vs CCM vs Granger\n"]
+    L.append(f"Generated by `run_real.py summarize` from `results/real.jsonl` ({len(recs)} records: {len(real)} real, {len(semi)} semi-synthetic).\n")
+    L.append(
+        "Covariate options (declared before looking at results, all reported): `none`; `season` = sin/cos of the annual phase; "
+        "`season+trend` = + linear time index; `season2h+trend` = 2 harmonics + trend (added because a single harmonic cannot represent "
+        "the airline / CO2 seasonal shape); non-seasonal datasets use `none` / `trend`. Response: H = 3, θ_smap ∈ {0, 1, 3}, K = 5 folds; "
+        "Ls = (1, 2) for N < 150 else (1, 2, 3).\n"
+    )
+    if DIAGNOSIS_FILE.exists():
+        L.append(DIAGNOSIS_FILE.read_text())
+    L += md_confusion(real)
+    L += md_semi(semi)
+    L += md_real(real)
+    (RES / "real_summary.md").write_text("\n".join(L) + "\n")
+    fig_z(real)
+    fig_power(semi)
+    fig_ccm(real)
+    print(f"wrote {RES / 'real_summary.md'}, {RES / 'real.csv'}, figs")
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     if cmd == "run":
