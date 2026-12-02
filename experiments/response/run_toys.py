@@ -416,6 +416,21 @@ def write_md(rows, errors, gs, runtime):
             f"{g['lyap_est']:.3f} | {_f(g['smooth_cle'])} | {'yes' if g['config'] in gs_configs(gs) else 'no'} |"
         )
     w("")
+    w("## 5. Response detections at each fixed L (raw counts / 20), with median kappa and theta_h1 per L\n")
+    w("Selected L is the smallest L within 1% of the best out-of-fold one-step full-state MSE of the effect. See toys_diag.md for the")
+    w("oracle check of kappa-hat and theta-hat (true innovation as residual).\n")
+    w("| config | dir | truth | L_sel counts | det L=1 | det L=2 | det L=3 | kappa L=1,2,3 | theta_h1 L=1,2,3 |")
+    w("|---|---|---|---|---|---|---|---|---|")
+    for cfg in cfgs:
+        for dr in ("xy", "yx"):
+            R = [r for r in rows if r["config"] == cfg and r["direction"] == dr]
+            n = len(R)
+            Lc = " ".join(f"{Lv}:{sum(x['L_sel'] == Lv for x in R)}" for Lv in LS)
+            dets = " | ".join(f"{sum(x['det_by_L'][str(Lv)] for x in R)}/{n}" for Lv in LS)
+            ks = ", ".join(_f(_q([x["by_L"][str(Lv)]["kappa"] for x in R], 0.5)) for Lv in LS)
+            ths = ", ".join(_f(_q([x["by_L"][str(Lv)]["theta"][0] for x in R], 0.5)) for Lv in LS)
+            w(f"| {cfg} | {dr} | {R[0]['truth']} | {Lc} | {dets} | {ks} | {ths} |")
+    w("")
     (RES / "toys_summary.md").write_text("\n".join(L) + "\n")
 
 
@@ -502,12 +517,13 @@ def figures(rows):
         frac = [np.mean([r["det"][m] for r in rows if (r["config"], r["direction"]) == k]) for k in keys]
         ax.barh(yy + (i - 1) * 0.27, frac, height=0.27, color=c, label=m)
     truth = [next(r["truth"] for r in rows if (r["config"], r["direction"]) == k) for k in keys]
-    ax.scatter([1.04] * len(keys), yy, marker="s", c=[col[t] for t in truth], s=18, clip_on=False)
-    ax.set_yticks(yy, [f"{k[0]} {k[1]}" for k in keys], fontsize=7)
+    ax.set_yticks(yy, [f"{k[0]} {k[1]}  [truth={t}]" for k, t in zip(keys, truth, strict=True)], fontsize=7)
+    for lab, t in zip(ax.get_yticklabels(), truth, strict=True):
+        lab.set_color(col[t])
     ax.invert_yaxis()
     ax.set_xlim(0, 1)
     ax.axvline(ALPHA, color="k", lw=0.6, ls=":")
-    ax.set_xlabel("fraction of replicates detected (square at right: truth, red = 1, blue = 0)")
+    ax.set_xlabel("fraction of replicates detected (tick label colour = truth: red 1, blue 0; dotted = 0.05)")
     ax.legend(loc="lower right", fontsize=8)
     fig.tight_layout()
     fig.savefig(FIGS / "toys_ccm_vs_response.png", dpi=130)

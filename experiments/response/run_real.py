@@ -750,7 +750,7 @@ def fig_z(real: list[dict]) -> None:
     ax.set_yticklabels([f"{r['dataset'][:22]} {r['cause'][:14]}→{r['effect'][:14]} [{r['covariates']}]" for r in rows], fontsize=6)
     ax.invert_yaxis()
     ax.set_xlim(-clip - 0.5, clip + 0.5)
-    ax.set_xlabel(f"z_h of response estimator (selected L); grey band ±1.96, dotted ±{zb:.2f} (Bonferroni ×3); clipped at ±{clip}")
+    ax.set_xlabel(f"z_h (selected L); band ±1.96, dotted ±{zb:.2f} (Bonferroni x3); clipped ±{clip}")
     from matplotlib.lines import Line2D
 
     h1 = [Line2D([], [], marker="o", ls="", color=c, label=lab) for c, lab in ((C_T1, "truth 1"), (C_T0, "truth 0"), (C_NA, "truth unknown"))]
