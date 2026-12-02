@@ -16,6 +16,7 @@ for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import argparse
 import json
+import re
 import sys
 import time
 import zlib
@@ -45,8 +46,8 @@ ALPHA = 0.05
 
 def classes(label: str, sys_: System, obs: float) -> list[str]:
     c = []
-    det = ("_sd0.0" in label) and "obs" not in label
-    c.append("deterministic" if det or label == "logistic_rev_sd0.0_obs0.3" else "stochastic")
+    det = re.search(r"_sd0\.0(_|$)", label) is not None  # no dynamic noise (observation noise allowed)
+    c.append("deterministic" if det else "stochastic")
     if label.startswith("season"):
         c.append("seasonal")
     if label.startswith("trend"):
@@ -519,8 +520,9 @@ def cmd_summarize(args):
     gs = json.loads(gp.read_text()) if gp.exists() else _jsonable(gs_table())
     tot = sum(sum(r["time"].values()) for r in rows) / 2
     gsc = gs_configs(gs)
+    cmap = {label: classes(label, s, obs) for label, s, obs, _, _ in configs()}
     for r in rows:
-        r["classes"] = [c for c in r["classes"] if c != "GS"] + (["GS"] if r["config"] in gsc else [])
+        r["classes"] = cmap[r["config"]] + (["GS"] if r["config"] in gsc else [])
     runtime = f"Total compute (sum over jobs, per config-rep): {tot / 60:.1f} worker-min."
     write_csv(rows)
     write_md(rows, errors, gs, runtime)
