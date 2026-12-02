@@ -33,7 +33,9 @@ theorem periodic_recoverable {P : ℤ} {E : ℕ} (x y : ℤ → ℝ) (hx : Funct
   rw [dif_pos h]
   obtain ⟨k, hk⟩ := (hinj _ _ h.choose_spec).dvd
   have ht : t = h.choose + k * P := by linear_combination hk
-  rw [ht, hx.int_mul k, ← ht]
+  have hper := hx.int_mul k h.choose
+  rw [Int.cast_id, ← ht] at hper
+  exact hper
 
 /-- The same statement with both series `P`-periodic, as phrased in DESIGN.md. -/
 theorem periodic_recoverable' {P : ℤ} {E : ℕ} (x y : ℤ → ℝ) (hx : Function.Periodic x P)
