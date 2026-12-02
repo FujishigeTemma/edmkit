@@ -113,6 +113,28 @@ def real_tasks() -> list[dict]:
                 "xy": (0, "river flow does not change basin air temperature at daily scale"),
                 "yx": (None, "tmax -> flow plausible via snowmelt / evapotranspiration, not certain at daily scale"),
             },
+            # diagnostic (added after seeing the Q -> tmax false positive): observed weather driver prcp_t..prcp_{t-2} as covariates
+            extra_covs={"season+trend+prcp3": np.stack([c["prcp"], np.r_[0.0, c["prcp"][:-1]], np.r_[0.0, 0.0, c["prcp"][:-2]]], 1)},
+        )
+    )
+    # diagnostic (added after seeing the prcp -> Q miss at L >= 2): same-day effect. x'_t = prcp_{t+1} so that the state w_t
+    # (which contains flow y_t) is pre-treatment and h = 1 is the same-day response of flow to rain.
+    T.append(
+        dict(
+            cam,
+            pair="prcp_lead1|log1p_q",
+            x=c["prcp"][1:],
+            y=lq[:-1],
+            angle=daily_angle(c["doy"][:-1]),
+            phase=daily_phase(c["doy"][:-1]),
+            dates=(str(c["date"][0]), str(c["date"][-2])),
+            xname="prcp(t+1)",
+            yname="log1p_q",
+            transform="prcp shifted one day earlier (x_t = prcp_{t+1}) so same-day rain->flow is inside the formulation; streamflow log1p(cfs)",
+            labels={
+                "xy": (1, "rain on a day raises flow on that day and after (h=1 is same-day)"),
+                "yx": (0, "river discharge cannot change future basin precipitation"),
+            },
         )
     )
 
@@ -316,7 +338,11 @@ def run_real_task(task: dict) -> list[dict]:
     phase = task["phase"]
     cc = {"xy": ccm(x, y, phase=phase, seed=1), "yx": ccm(y, x, phase=phase, seed=2)}
     recs = []
-    for cov, u in covariate_options(task["angle"], n).items():
+    opts = covariate_options(task["angle"], n)
+    for name, extra in task.get("extra_covs", {}).items():
+        base = opts["season+trend"] if "season+trend" in opts else opts["trend"]
+        opts[name] = np.concatenate([base, extra], 1)
+    for cov, u in opts.items():
         res = response(x, y, u, H=H, Ls=task["Ls"])
         for d in ("xy", "yx"):
             cause, effect = (x, y) if d == "xy" else (y, x)
@@ -414,10 +440,18 @@ def _run_any(task: dict) -> list[dict]:
     return run_semi_task(task) if task.get("semi") else run_real_task(task)
 
 
-def run(procs: int = 4) -> None:
+def run(procs: int = 4, pairs: list[str] | None = None) -> None:
+    """Run everything (rewrites real.jsonl), or only the real pairs named in `pairs` (their old records are replaced)."""
     RES.mkdir(parents=True, exist_ok=True)
-    tasks = real_tasks() + semi_tasks()
-    with open(JSONL, "w") as f, Pool(procs) as pool:
+    if pairs:
+        tasks = [t for t in real_tasks() if t["pair"] in pairs]
+        keep = [ln for ln in JSONL.read_text().splitlines() if ln.strip() and json.loads(ln)["pair"] not in pairs] if JSONL.exists() else []
+        JSONL.write_text("".join(ln + "\n" for ln in keep))
+        mode = "a"
+    else:
+        tasks = real_tasks() + semi_tasks()
+        mode = "w"
+    with open(JSONL, mode) as f, Pool(procs) as pool:
         for i, recs in enumerate(pool.imap_unordered(_run_any, tasks)):
             f.writelines(json.dumps(_jsonable(r)) + "\n" for r in recs)
             f.flush()
@@ -798,6 +832,6 @@ def summarize() -> None:
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     if cmd == "run":
-        run()
+        run(pairs=sys.argv[2:] or None)
     else:
         summarize()
