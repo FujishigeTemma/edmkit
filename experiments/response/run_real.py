@@ -440,12 +440,36 @@ def _run_any(task: dict) -> list[dict]:
     return run_semi_task(task) if task.get("semi") else run_real_task(task)
 
 
+def _valid_lines() -> list[str]:
+    out = []
+    for ln in JSONL.read_text().splitlines() if JSONL.exists() else []:
+        try:
+            json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        out.append(ln)
+    return out
+
+
+def _task_key(t: dict) -> tuple:
+    if t.get("semi") or t.get("kind") == "semi":
+        return ("semi", t.get("driver") or t["dataset"].removeprefix("semi_"), float(t["b"]), int(t["seed"]))
+    return ("real", t["pair"])
+
+
 def run(procs: int = 4, pairs: list[str] | None = None) -> None:
     """Run everything (rewrites real.jsonl), or only the real pairs named in `pairs` (their old records are replaced)."""
     RES.mkdir(parents=True, exist_ok=True)
-    if pairs:
+    if pairs == ["resume"]:
+        # keep complete records (a killed run can leave a truncated last line), run only the missing tasks
+        keep = _valid_lines()
+        JSONL.write_text("".join(ln + "\n" for ln in keep))
+        done = {_task_key(json.loads(ln)) for ln in keep}
+        tasks = [t for t in real_tasks() + semi_tasks() if _task_key(t) not in done]
+        mode = "a"
+    elif pairs:
         tasks = [t for t in real_tasks() if t["pair"] in pairs]
-        keep = [ln for ln in JSONL.read_text().splitlines() if ln.strip() and json.loads(ln)["pair"] not in pairs] if JSONL.exists() else []
+        keep = [ln for ln in _valid_lines() if json.loads(ln)["pair"] not in pairs]
         JSONL.write_text("".join(ln + "\n" for ln in keep))
         mode = "a"
     else:
