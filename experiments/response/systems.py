@@ -126,7 +126,15 @@ def logistic(bxy: float, byx: float, sd: float, rx=3.8, ry=3.5, name="logistic")
         return np.clip(np.stack([xn, yn], 1), 1e-3, 1 - 1e-3)
 
     return System(
-        name, 2, 0, 1, step, lambda r: r.uniform(0.2, 0.4, 2), (2,), {"xy": int(byx != 0), "yx": int(bxy != 0)}, meta={"par": (rx, ry, bxy, byx)}
+        name,
+        2,
+        0,
+        1,
+        step,
+        lambda r: r.uniform(0.2, 0.4, 2),
+        (2,),
+        {"xy": int(byx != 0), "yx": int(bxy != 0)},
+        meta={"par": (rx, ry, bxy, byx), "sd_x": sd},
     )
 
 
@@ -139,7 +147,9 @@ def ricker(c_yx: float, c_xy: float, sd: float, name="ricker"):
         yn = S[:, 1] + 2.6 * (1 - y - c_yx * x) + sd * e[:, 1]
         return np.stack([xn, yn], 1)
 
-    return System(name, 2, 0, 1, step, lambda r: np.log(r.uniform(0.3, 0.6, 2)), (2,), {"xy": int(c_yx != 0), "yx": int(c_xy != 0)})
+    return System(
+        name, 2, 0, 1, step, lambda r: np.log(r.uniform(0.3, 0.6, 2)), (2,), {"xy": int(c_yx != 0), "yx": int(c_xy != 0)}, meta={"sd_x": sd}
+    )
 
 
 def seasonal(sd: float, amp: float = 0.8, P: int = 12, c_yx: float = 0.0, name="seasonal"):
@@ -193,7 +203,7 @@ def var_linear(b_yx: float, name="var"):
         x, y = S[:, 0], S[:, 1]
         return np.stack([0.5 * x + e[:, 0], 0.5 * y + b_yx * x + e[:, 1]], 1)
 
-    return System(name, 2, 0, 1, step, lambda r: np.zeros(2), (2,), {"xy": int(b_yx != 0), "yx": 0})
+    return System(name, 2, 0, 1, step, lambda r: np.zeros(2), (2,), {"xy": int(b_yx != 0), "yx": 0}, meta={"sd_x": 1.0})
 
 
 def rossler(eps_c: float, sd: float, name="rossler", dt=0.02, every=25):

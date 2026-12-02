@@ -530,17 +530,97 @@ def cmd_summarize(args):
     print("wrote", RES / "toys.csv", RES / "toys_summary.md", FIGS)
 
 
+# ---------------------------------------------------------------- oracle diagnostic
+
+
+def _diag_one(job):
+    ci, rep, thetas = job
+    label, s, _obs, _use_u, N = configs()[ci]
+    S, eps, tt = simulate(s, N, np.random.default_rng(10_000 + rep))
+    x, y = S[:, s.ix], S[:, s.iy]
+    D = true_derivatives(s, S, eps, tt, H)["xy"] * np.std(x) / np.std(y)
+    r = response(x, y, None, H=H, Ls=(2, 3), thetas=thetas)
+    ys = (y - y.mean()) / y.std()
+    out = []
+    for L in (2, 3):
+        e = r["by_L"][L]["xy"]
+        t = e["t"]
+        v = s.meta["sd_x"] * eps[t - 1, 0] / np.std(x)  # true x-innovation (standardized); exact residual for L >= 2
+        yt = np.stack([ys[t + h] for h in range(1, H + 1)], 1)
+        out.append(
+            {
+                "config": label,
+                "rep": rep,
+                "thetas": list(thetas),
+                "L": L,
+                "kappa_true": float((v**2).mean()),
+                "kappa_hat": e["kappa"],
+                "theta_oracle": ((v[:, None] * (yt - yt.mean(0))).sum(0) / (v**2).sum()).tolist(),
+                "theta_hat": list(e["theta"]),
+                "se_hat": list(e["se"]),
+                "theta_true_truev": ((v[:, None] ** 2 * D[t]).sum(0) / (v**2).sum()).tolist(),
+                "theta_true_estv": ((e["v2"][:, None] * D[t]).sum(0) / e["v2"].sum()).tolist(),
+                "corr_v_vhat_sq": float(np.corrcoef(v**2, e["v2"])[0, 1]),
+                "smap_theta_v": e["smap_theta_v"],
+            }
+        )
+    return out
+
+
+def cmd_diag(args):
+    """Oracle check of nuisance misfit: for 2-D Markov systems with additive x-noise and no observation noise, the true residual
+    v_t = x_t - E[x_t | w_t] is the x-innovation when L >= 2. Compare kappa-hat / theta-hat with their oracle versions under the
+    default S-Map theta grid and a wider one (sensitivity only; the main run uses the defaults)."""
+    C = configs()
+    idx = [i for i, c in enumerate(C) if c[2] == 0 and not c[3] and "sd_x" in c[1].meta and c[1].meta["sd_x"] > 0 and c[1].truth["xy"] == 1]
+    grids = [(0.0, 1.0, 3.0), (0.0, 1.0, 3.0, 8.0, 20.0)]
+    jobs = [(ci, rep, g) for ci in idx for rep in range(args.diag_reps) for g in grids]
+    with Pool(args.workers) as pool:
+        rows = [rw for out in pool.imap_unordered(_diag_one, jobs) for rw in out]
+    (RES / "toys_diag.jsonl").write_text("".join(json.dumps(_jsonable(rw)) + "\n" for rw in rows))
+    L = ["# Oracle check: nuisance misfit of m(w) = E[x_t | w_t] (direction xy, truth = 1)\n"]
+    L.append(
+        "True residual v_t = sd_x * eps_x(t-1) (exact for L >= 2 in these 2-D Markov systems, no observation noise; the logistic clip is ignored)."
+    )
+    L.append("kappa_true = mean v^2 (standardized), kappa_hat = estimator. theta_oracle = sum v y_{t+h} / sum v^2 with the TRUE v (no nuisance fit).")
+    L.append("theta_true(v) / theta_true(v-hat) = derivative weighted by true / estimated squared residuals. Medians over replicates.\n")
+    L.append(
+        "| config | grid | L | kappa_true | kappa_hat | corr(v^2, v-hat^2) | theta_oracle h1,h2,h3 | theta-hat h1,h2,h3 | theta_true(v) | theta_true(v-hat) |"
+    )
+    L.append("|---|---|---|---|---|---|---|---|---|---|")
+    for ci in idx:
+        for g in grids:
+            for Lv in (2, 3):
+                R = [rw for rw in rows if rw["config"] == C[ci][0] and tuple(rw["thetas"]) == g and rw["L"] == Lv]
+
+                def med(k, R=R):
+                    return np.median([rw[k] for rw in R], 0)
+
+                def fmt(a):
+                    return ", ".join(f"{v:.3f}" for v in np.atleast_1d(a))
+
+                L.append(
+                    f"| {C[ci][0]} | {','.join(str(int(v)) for v in g)} | {Lv} | {med('kappa_true'):.4f} | {med('kappa_hat'):.4f} | {med('corr_v_vhat_sq'):.2f} | "
+                    f"{fmt(med('theta_oracle'))} | {fmt(med('theta_hat'))} | {fmt(med('theta_true_truev'))} | {fmt(med('theta_true_estv'))} |"
+                )
+    (RES / "toys_diag.md").write_text("\n".join(L) + "\n")
+    print("wrote", RES / "toys_diag.md")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run", "summarize", "gs"])
+    ap.add_argument("cmd", choices=["run", "summarize", "gs", "diag"])
     ap.add_argument("--reps", type=int, default=20)
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--n-surr", type=int, default=49)
     ap.add_argument("--only", default="")
+    ap.add_argument("--diag-reps", type=int, default=10)
     ap.add_argument("--out", default="toys.jsonl")
     args = ap.parse_args()
     if args.cmd == "run":
         cmd_run(args)
+    elif args.cmd == "diag":
+        cmd_diag(args)
     elif args.cmd == "gs":
         RES.mkdir(parents=True, exist_ok=True)
         gs = gs_table()
