@@ -111,7 +111,7 @@ def residualize(Z, T, col, folds, thetas):
         upd = mse < full_mse
         full_mse = np.where(upd, mse, full_mse)
         plug = np.where(upd, slope.mean(0), plug)
-    return dict(rT=best_T[1], theta_T=best_T[2], rv=best_v[1], theta_v=best_v[2], plugin=plug, full_mse=full_mse)
+    return {"rT": best_T[1], "theta_T": best_T[2], "rv": best_v[1], "theta_v": best_v[2], "plugin": plug, "full_mse": full_mse}
 
 
 def dml_direction(Z, T, col, t, folds, thetas, H):
@@ -131,18 +131,18 @@ def dml_direction(Z, T, col, t, folds, thetas, H):
         est.append(th)
         se.append(s)
         z.append(th / s)
-    return dict(
-        theta=est,
-        se=se,
-        z=z,
-        kappa=float(kappa),
-        plugin=r["plugin"].tolist(),
-        full_mse=r["full_mse"].tolist(),
-        smap_theta_T=r["theta_T"].tolist(),
-        smap_theta_v=float(r["theta_v"]),
-        v2=(v**2),
-        t=t,
-    )
+    return {
+        "theta": est,
+        "se": se,
+        "z": z,
+        "kappa": float(kappa),
+        "plugin": r["plugin"].tolist(),
+        "full_mse": r["full_mse"].tolist(),
+        "smap_theta_T": r["theta_T"].tolist(),
+        "smap_theta_v": float(r["theta_v"]),
+        "v2": (v**2),
+        "t": t,
+    }
 
 
 def response(x, y, u=None, *, H: int = 3, Ls=(1, 2, 3), thetas=(0.0, 1.0, 3.0), K: int = 5) -> dict:
@@ -160,7 +160,7 @@ def response(x, y, u=None, *, H: int = 3, Ls=(1, 2, 3), thetas=(0.0, 1.0, 3.0), 
     for L in Ls:
         Z, Ty, Tx, t = build_state(x, y, u, L, H)
         folds = contiguous_folds(len(Z), K, gap=L + H)
-        by_L[L] = dict(xy=dml_direction(Z, Ty, 0, t, folds, thetas, H), yx=dml_direction(Z, Tx, L, t, folds, thetas, H))
+        by_L[L] = {"xy": dml_direction(Z, Ty, 0, t, folds, thetas, H), "yx": dml_direction(Z, Tx, L, t, folds, thetas, H)}
     out = {"by_L": by_L}
     for d in ("xy", "yx"):
         mses = {L: by_L[L][d]["full_mse"][0] for L in Ls}

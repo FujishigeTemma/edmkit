@@ -79,7 +79,7 @@ def ebisuzaki(v: np.ndarray, rng) -> np.ndarray:
 
 def seasonal_surrogate(v: np.ndarray, phase: np.ndarray, rng) -> np.ndarray:
     """Deyle et al. 2016: seasonal mean by phase bin + shuffled anomalies."""
-    out = v.copy()
+    v.copy()
     clim = np.zeros_like(v)
     for p in np.unique(phase):
         m = phase == p
@@ -88,7 +88,9 @@ def seasonal_surrogate(v: np.ndarray, phase: np.ndarray, rng) -> np.ndarray:
     return clim + rng.permutation(anom)
 
 
-def ccm(cause: np.ndarray, effect: np.ndarray, *, phase: np.ndarray | None = None, n_surr: int = 49, n_lib: int = 6, n_samples: int = 10, seed: int = 0) -> dict:
+def ccm(
+    cause: np.ndarray, effect: np.ndarray, *, phase: np.ndarray | None = None, n_surr: int = 49, n_lib: int = 6, n_samples: int = 10, seed: int = 0
+) -> dict:
     """CCM test of cause -> effect, reporting every raw quantity."""
     rng = np.random.default_rng(seed)
     E = choose_E(effect)
@@ -104,20 +106,20 @@ def ccm(cause: np.ndarray, effect: np.ndarray, *, phase: np.ndarray | None = Non
     lag_rho = [float(xmap(effect, cause, E, None, rng, lag=lag)[0]) for lag in lags]
     surr = np.array([xmap(effect, ebisuzaki(cause, rng), E, None, rng)[0] for _ in range(n_surr)])
     p_surr = float((1 + (surr >= rho_max).sum()) / (n_surr + 1))
-    res = dict(
-        E=E,
-        lib_sizes=sizes.tolist(),
-        rho_curve=[float(c.mean()) for c in curve],
-        rho_Lmin=rho_min,
-        rho_Lmax=rho_max,
-        delta_rho=rho_max - rho_min,
-        p_conv=p_conv,
-        p_surr=p_surr,
-        surr_q95=float(np.quantile(surr, 0.95)),
-        lags=lags,
-        lag_rho=lag_rho,
-        best_lag=lags[int(np.argmax(lag_rho))],
-    )
+    res = {
+        "E": E,
+        "lib_sizes": sizes.tolist(),
+        "rho_curve": [float(c.mean()) for c in curve],
+        "rho_Lmin": rho_min,
+        "rho_Lmax": rho_max,
+        "delta_rho": rho_max - rho_min,
+        "p_conv": p_conv,
+        "p_surr": p_surr,
+        "surr_q95": float(np.quantile(surr, 0.95)),
+        "lags": lags,
+        "lag_rho": lag_rho,
+        "best_lag": lags[int(np.argmax(lag_rho))],
+    }
     if phase is not None:
         ss = np.array([xmap(effect, seasonal_surrogate(cause, phase, rng), E, None, rng)[0] for _ in range(n_surr)])
         res["p_surr_season"] = float((1 + (ss >= rho_max).sum()) / (n_surr + 1))
@@ -147,6 +149,7 @@ def granger(cause: np.ndarray, effect: np.ndarray, u: np.ndarray | None = None, 
         aic = len(yv) * np.log(rss / len(yv)) + 2 * X.shape[1]
         if best is None or aic < best[0]:
             best = (aic, L)
+    assert best is not None
     L = best[1]
     Xf, yv = design(L, True)
     Xr, _ = design(L, False)
@@ -158,4 +161,4 @@ def granger(cause: np.ndarray, effect: np.ndarray, u: np.ndarray | None = None, 
     F = ((rss_r - rss_f) / df1) / (rss_f / df2)
     p = float(stats.f.sf(F, df1, df2))
     k0 = 1 + L
-    return dict(L=L, F=float(F), p=p, coef_sum=float(bf[k0 : k0 + L].sum() * np.std(cause) / max(np.std(effect), 1e-12)))
+    return {"L": L, "F": float(F), "p": p, "coef_sum": float(bf[k0 : k0 + L].sum() * np.std(cause) / max(np.std(effect), 1e-12))}
