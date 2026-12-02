@@ -121,7 +121,9 @@ def logistic(bxy: float, byx: float, sd: float, rx=3.8, ry=3.5, name="logistic")
         yn = y * (ry - ry * y - byx * x) + sd * e[:, 1]
         return np.clip(np.stack([xn, yn], 1), 1e-3, 1 - 1e-3)
 
-    return System(name, 2, 0, 1, step, lambda r: r.uniform(0.2, 0.4, 2), (2,), {"xy": int(byx != 0), "yx": int(bxy != 0)})
+    return System(
+        name, 2, 0, 1, step, lambda r: r.uniform(0.2, 0.4, 2), (2,), {"xy": int(byx != 0), "yx": int(bxy != 0)}, meta=dict(par=(rx, ry, bxy, byx))
+    )
 
 
 def ricker(c_yx: float, c_xy: float, sd: float, name="ricker"):
