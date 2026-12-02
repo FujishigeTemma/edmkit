@@ -29,12 +29,12 @@ def _float(s: str) -> float:
 
 
 def _calendar(dates: list[dt.date]) -> dict:
-    return dict(
-        date=np.array([d.isoformat() for d in dates]),
-        year=np.array([d.year for d in dates]),
-        month=np.array([d.month for d in dates]),
-        doy=np.array([d.timetuple().tm_yday for d in dates]),
-    )
+    return {
+        "date": np.array([d.isoformat() for d in dates]),
+        "year": np.array([d.year for d in dates]),
+        "month": np.array([d.month for d in dates]),
+        "doy": np.array([d.timetuple().tm_yday for d in dates]),
+    }
 
 
 def camels() -> dict:
@@ -96,7 +96,7 @@ def paramecium_didinium() -> dict:
     r = _rows("paramecium_didinium.csv")
     assert r[0] == ["time", "paramecium", "didinium"], r[0]
     a = np.array([[_float(c) for c in row] for row in r[1:]])
-    return dict(time=a[:, 0], paramecium=a[:, 1], didinium=a[:, 2])
+    return {"time": a[:, 0], "paramecium": a[:, 1], "didinium": a[:, 2]}
 
 
 def sardine_anchovy_sst() -> dict:
@@ -124,17 +124,17 @@ def co2() -> dict:
     use "Average" (field 2), which in this release is already gap-filled; -99.99 is still mapped to NaN.
     """
     y, m, v = _monthly("co2-mm-mlo.csv", 2, missing=-99.99)
-    return dict(year=y, month=m, co2=v)
+    return {"year": y, "month": m, "co2": v}
 
 
 def sunspots() -> dict:
     y, m, v = _monthly("monthly-sunspots.csv", 1)
-    return dict(year=y, month=m, sunspots=v)
+    return {"year": y, "month": m, "sunspots": v}
 
 
 def airline() -> dict:
     y, m, v = _monthly("airline-passengers.csv", 1)
-    return dict(year=y, month=m, passengers=v)
+    return {"year": y, "month": m, "passengers": v}
 
 
 def melbourne_daily() -> dict:
@@ -150,7 +150,7 @@ def melbourne_monthly() -> dict:
     keys = sorted(set(zip(d["year"].tolist(), d["month"].tolist(), strict=True)))
     ym = np.array(keys)
     v = np.array([np.nanmean(d["temp"][(d["year"] == a) & (d["month"] == b)]) for a, b in keys])
-    return dict(year=ym[:, 0], month=ym[:, 1], temp=v)
+    return {"year": ym[:, 0], "month": ym[:, 1], "temp": v}
 
 
 def window(d: dict, start: tuple[int, int], stop: tuple[int, int]) -> dict:

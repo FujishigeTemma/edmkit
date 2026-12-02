@@ -14,23 +14,24 @@ import os
 for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_k, "1")
 
-import argparse  # noqa: E402
-import json  # noqa: E402
-import sys  # noqa: E402
-import time  # noqa: E402
-import zlib  # noqa: E402
-from multiprocessing import Pool  # noqa: E402
-from pathlib import Path  # noqa: E402
+import argparse
+import json
+import sys
+import time
+import zlib
+from multiprocessing import Pool
+from pathlib import Path
+from typing import Any
 
-import numpy as np  # noqa: E402
-from scipy import stats  # noqa: E402
+import numpy as np
+from scipy import stats
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from baselines import ccm, granger  # noqa: E402
-from response import response  # noqa: E402
-from systems import System, configs, gs_check, simulate, true_derivatives  # noqa: E402
+from baselines import ccm, granger
+from response import response
+from systems import System, configs, gs_check, simulate, true_derivatives
 
 RES = HERE / "results"
 FIGS = RES / "figs"
@@ -97,14 +98,14 @@ def gs_table(n_seeds: int = 5, T: int = 2000) -> list[dict]:
             continue
         res = [gs_check(s, idx, T, np.random.default_rng(1000 + k)) for k in range(n_seeds)]
         rows.append(
-            dict(
-                config=label,
-                resp_idx=idx,
-                final_spread=[r["final_spread"] for r in res],
-                n_collapsed=int(sum(r["final_spread"] < 1e-8 for r in res)),
-                lyap_est=float(np.mean([r["lyap_est"] for r in res])),
-                smooth_cle=smooth_cle_logistic(label, s, np.random.default_rng(7)),
-            )
+            {
+                "config": label,
+                "resp_idx": idx,
+                "final_spread": [r["final_spread"] for r in res],
+                "n_collapsed": int(sum(r["final_spread"] < 1e-8 for r in res)),
+                "lyap_est": float(np.mean([r["lyap_est"] for r in res])),
+                "smooth_cle": smooth_cle_logistic(label, s, np.random.default_rng(7)),
+            }
         )
     return rows
 
@@ -142,7 +143,7 @@ def run_one(job):
     t0 = time.time()
     S, eps, tt = simulate(s, N, rng)
     if not np.all(np.isfinite(S)):
-        return [dict(config=label, rep=rep, seed=int(seed), error="non-finite simulation")]
+        return [{"config": label, "rep": rep, "seed": int(seed), "error": "non-finite simulation"}]
     lat = {"x": S[:, s.ix], "y": S[:, s.iy]}
     orng = np.random.default_rng(seed + 1)
     ob = {k: v + obs * np.std(v) * orng.standard_normal(len(v)) for k, v in lat.items()}
@@ -160,26 +161,26 @@ def run_one(job):
     t4 = time.time()
     rows = []
     for dr in ("xy", "yx"):
-        by_L = {}
+        by_L: dict[int, dict[str, Any]] = {}
         for L in LS:
             e = r["by_L"][L][dr]
             Rt, Tt = _truth_on(d[dr], e["v2"], e["t"])
             p, pb = _p_resp(e["z"])
-            by_L[L] = dict(
-                theta=e["theta"],
-                se=e["se"],
-                z=e["z"],
-                kappa=e["kappa"],
-                plugin=e["plugin"],
-                full_mse=e["full_mse"],
-                smap_theta_T=e["smap_theta_T"],
-                smap_theta_v=e["smap_theta_v"],
-                p=p,
-                p_bonf=pb,
-                R_true=Rt,
-                theta_true=Tt,
-                n=len(e["t"]),
-            )
+            by_L[L] = {
+                "theta": e["theta"],
+                "se": e["se"],
+                "z": e["z"],
+                "kappa": e["kappa"],
+                "plugin": e["plugin"],
+                "full_mse": e["full_mse"],
+                "smap_theta_T": e["smap_theta_T"],
+                "smap_theta_v": e["smap_theta_v"],
+                "p": p,
+                "p_bonf": pb,
+                "R_true": Rt,
+                "theta_true": Tt,
+                "n": len(e["t"]),
+            }
         sel = r[dr]["L"]
         bl = by_L[sel]
         cover = [bool(abs(bl["theta"][h] - bl["theta_true"][h]) <= 1.96 * bl["se"][h]) for h in range(H)]
@@ -187,30 +188,30 @@ def run_one(job):
         det_ccm = bool(c["p_surr"] < ALPHA and c["delta_rho"] > 0)
         det_ccm_season = bool(c["p_surr_season"] < ALPHA and c["delta_rho"] > 0) if "p_surr_season" in c else None
         rows.append(
-            dict(
-                config=label,
-                rep=rep,
-                seed=int(seed),
-                direction=dr,
-                truth=s.truth[dr],
-                classes=classes(label, s, obs),
-                N=N,
-                obs=obs,
-                use_u=use_u,
-                season=s.season,
-                L_sel=sel,
-                response=dict(L=sel, **{k: v for k, v in bl.items()}),
-                by_L=by_L,
-                R_true=bl["R_true"],
-                theta_true=bl["theta_true"],
-                R_true_allt=d[dr].mean(0),
-                cover95=cover,
-                ccm=c,
-                granger=gr[dr],
-                det=dict(response=bool(bl["p_bonf"] < ALPHA), ccm=det_ccm, ccm_season=det_ccm_season, granger=bool(gr[dr]["p"] < ALPHA)),
-                det_by_L={L: bool(by_L[L]["p_bonf"] < ALPHA) for L in LS},
-                time=dict(sim_truth=t1 - t0, response=t2 - t1, ccm=t3 - t2, granger=t4 - t3),
-            )
+            {
+                "config": label,
+                "rep": rep,
+                "seed": int(seed),
+                "direction": dr,
+                "truth": s.truth[dr],
+                "classes": classes(label, s, obs),
+                "N": N,
+                "obs": obs,
+                "use_u": use_u,
+                "season": s.season,
+                "L_sel": sel,
+                "response": dict(L=sel, **{k: v for k, v in bl.items()}),
+                "by_L": by_L,
+                "R_true": bl["R_true"],
+                "theta_true": bl["theta_true"],
+                "R_true_allt": d[dr].mean(0),
+                "cover95": cover,
+                "ccm": c,
+                "granger": gr[dr],
+                "det": {"response": bool(bl["p_bonf"] < ALPHA), "ccm": det_ccm, "ccm_season": det_ccm_season, "granger": bool(gr[dr]["p"] < ALPHA)},
+                "det_by_L": {L: bool(by_L[L]["p_bonf"] < ALPHA) for L in LS},
+                "time": {"sim_truth": t1 - t0, "response": t2 - t1, "ccm": t3 - t2, "granger": t4 - t3},
+            }
         )
     return [_jsonable(rw) for rw in rows]
 
@@ -226,8 +227,7 @@ def cmd_run(args):
     n = 0
     with open(out, "w") as f, Pool(args.workers) as pool:
         for rows in pool.imap_unordered(run_one, jobs, chunksize=1):
-            for rw in rows:
-                f.write(json.dumps(rw) + "\n")
+            f.writelines(json.dumps(rw) + "\n" for rw in rows)
             f.flush()
             n += 1
             if n % 20 == 0 or n == len(jobs):
@@ -241,7 +241,8 @@ def cmd_run(args):
 
 
 def load(path=None):
-    rows = [json.loads(line) for line in open(path or RES / "toys.jsonl")]
+    with open(path or RES / "toys.jsonl") as f:
+        rows = [json.loads(line) for line in f]
     return [r for r in rows if "error" not in r], [r for r in rows if "error" in r]
 
 
@@ -261,11 +262,11 @@ def _f(v, nd=3):
 
 
 def confusion(rows, key, sub=None):
-    out = dict(TP=0, FN=0, TN=0, FP=0)
+    out = {"TP": 0, "FN": 0, "TN": 0, "FP": 0}
     for r in rows:
         if sub is not None and not sub(r):
             continue
-        dv = r["det"][key] if key in r["det"] else None
+        dv = r["det"].get(key, None)
         if dv is None:
             continue
         if r["truth"] == 1:
@@ -282,7 +283,18 @@ def _conf_str(c):
 def write_csv(rows):
     cols = ["config", "rep", "direction", "truth", "L_sel", "kappa"]
     cols += [f"{k}{h}" for k in ("theta", "se", "z", "theta_true", "R_true", "plugin") for h in range(1, H + 1)]
-    cols += ["p_bonf", "ccm_rho_Lmax", "ccm_delta_rho", "ccm_p_surr", "ccm_p_surr_season", "ccm_best_lag", "ccm_E", "granger_p", "granger_F", "granger_L"]
+    cols += [
+        "p_bonf",
+        "ccm_rho_Lmax",
+        "ccm_delta_rho",
+        "ccm_p_surr",
+        "ccm_p_surr_season",
+        "ccm_best_lag",
+        "ccm_E",
+        "granger_p",
+        "granger_F",
+        "granger_L",
+    ]
     cols += ["det_response", "det_ccm", "det_ccm_season", "det_granger", "classes"]
     with open(RES / "toys.csv", "w") as f:
         f.write(",".join(cols) + "\n")
@@ -302,7 +314,7 @@ def write_md(rows, errors, gs, runtime):
     L = []
     w = L.append
     w("# Toy-model arm: response estimator vs CCM vs Granger\n")
-    w(f"Configs: {len(cfgs)}, replicates per config: {len(set(r['rep'] for r in rows))}, rows (config x rep x direction): {len(rows)}.")
+    w(f"Configs: {len(cfgs)}, replicates per config: {len({r['rep'] for r in rows})}, rows (config x rep x direction): {len(rows)}.")
     w(f"Simulation errors (dropped, listed): {len(errors)} {[(e['config'], e['rep']) for e in errors]}. {runtime}\n")
     w("Units: theta in standardized units of the observed series (sd(effect)/sd(cause) per unit). Truth = latent-state derivative")
     w("(central difference, common random numbers); with observation noise the observed-scale truth is the latent derivative")
@@ -324,7 +336,10 @@ def write_md(rows, errors, gs, runtime):
             b = [r["response"] for r in R]
             Rt = ", ".join(_f(_q([x["R_true"][h] for x in R], 0.5)) for h in range(H))
             Tt = ", ".join(_f(_q([x["theta_true"][h] for x in R], 0.5)) for h in range(H))
-            th = [f"{_f(_q([x['theta'][h] for x in b], 0.5))} [{_f(_q([x['theta'][h] for x in b], 0.25))}, {_f(_q([x['theta'][h] for x in b], 0.75))}]" for h in range(H)]
+            th = [
+                f"{_f(_q([x['theta'][h] for x in b], 0.5))} [{_f(_q([x['theta'][h] for x in b], 0.25))}, {_f(_q([x['theta'][h] for x in b], 0.75))}]"
+                for h in range(H)
+            ]
             zz = ", ".join(_f(_q([x["z"][h] for x in b], 0.5), 2) for h in range(H))
             ka = f"{_f(_q([x['kappa'] for x in b], 0.5))} [{_f(_q([x['kappa'] for x in b], 0.25))}, {_f(_q([x['kappa'] for x in b], 0.75))}]"
             Lc = " ".join(f"{Lv}:{sum(x['L_sel'] == Lv for x in R)}" for Lv in LS)
@@ -378,7 +393,12 @@ def write_md(rows, errors, gs, runtime):
     w("## 3. Coverage of the 95% CI for theta_true (selected L)\n")
     allcov = np.array([r["cover95"] for r in rows])
     w(f"All rows: h1 {allcov[:, 0].mean():.3f}, h2 {allcov[:, 1].mean():.3f}, h3 {allcov[:, 2].mean():.3f}.")
-    for name, sub in [("truth=0", lambda r: r["truth"] == 0), ("truth=1", lambda r: r["truth"] == 1), ("no obs noise", lambda r: r["obs"] == 0), ("obs noise", lambda r: r["obs"] > 0)]:
+    for name, sub in [
+        ("truth=0", lambda r: r["truth"] == 0),
+        ("truth=1", lambda r: r["truth"] == 1),
+        ("no obs noise", lambda r: r["obs"] == 0),
+        ("obs noise", lambda r: r["obs"] > 0),
+    ]:
         a = np.array([r["cover95"] for r in rows if sub(r)])
         w(f"{name}: " + ", ".join(f"h{h + 1} {a[:, h].mean():.3f}" for h in range(H)))
     w("")
@@ -399,7 +419,7 @@ def write_md(rows, errors, gs, runtime):
 
 
 def _conf_by_L(rows, Lv):
-    out = dict(TP=0, FN=0, TN=0, FP=0)
+    out = {"TP": 0, "FN": 0, "TN": 0, "FP": 0}
     for r in rows:
         dv = r["det_by_L"][str(Lv)]
         if r["truth"] == 1:
@@ -430,7 +450,15 @@ def figures(rows):
     ):
         for tr in (0, 1):
             R = [r for r in rows if r["truth"] == tr]
-            ax.scatter([max(r["response"]["kappa"], 1e-5) for r in R], [min(getz(r), 60) for r in R], s=9, marker=mk, c=col[tr], alpha=0.45, label=f"truth={tr}")
+            ax.scatter(
+                [max(r["response"]["kappa"], 1e-5) for r in R],
+                [min(getz(r), 60) for r in R],
+                s=9,
+                marker=mk,
+                c=col[tr],
+                alpha=0.45,
+                label=f"truth={tr}",
+            )
         ax.set_xscale("log")
         ax.axhline(stats.norm.isf(ALPHA / 2 / H), color="k", lw=0.7, ls="--")
         ax.axvline(0.05, color="grey", lw=0.7, ls=":")

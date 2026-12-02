@@ -106,7 +106,11 @@ def gs_check(sys: System, resp_idx: list[int], T: int, rng: np.random.Generator,
     ls = np.log(spreads)
     half = max(len(ls) // 4, 2)
     lyap = float((ls[half] - ls[0]) / half)
-    return dict(final_spread=float(spreads[-1]), log10_spread_at=[float(np.log10(spreads[k])) for k in (0, 10, 50, 100, 300, len(spreads) - 1) if k < len(spreads)], lyap_est=lyap)
+    return {
+        "final_spread": float(spreads[-1]),
+        "log10_spread_at": [float(np.log10(spreads[k])) for k in (0, 10, 50, 100, 300, len(spreads) - 1) if k < len(spreads)],
+        "lyap_est": lyap,
+    }
 
 
 # ---------------------------------------------------------------- systems
@@ -122,7 +126,7 @@ def logistic(bxy: float, byx: float, sd: float, rx=3.8, ry=3.5, name="logistic")
         return np.clip(np.stack([xn, yn], 1), 1e-3, 1 - 1e-3)
 
     return System(
-        name, 2, 0, 1, step, lambda r: r.uniform(0.2, 0.4, 2), (2,), {"xy": int(byx != 0), "yx": int(bxy != 0)}, meta=dict(par=(rx, ry, bxy, byx))
+        name, 2, 0, 1, step, lambda r: r.uniform(0.2, 0.4, 2), (2,), {"xy": int(byx != 0), "yx": int(bxy != 0)}, meta={"par": (rx, ry, bxy, byx)}
     )
 
 
